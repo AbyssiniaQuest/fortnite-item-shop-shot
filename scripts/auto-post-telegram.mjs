@@ -9,20 +9,12 @@ const OUT_DIR = path.resolve("out");
 const TEMP_DIR = path.resolve(".auto-post-output");
 const TELEGRAM_PHOTO_LIMIT = 9_500_000;
 const TELEGRAM_DIMENSION_LIMIT = 9_800;
-const allCategories = [
-  "skins",
-  "emotes",
-  "pickaxes",
-  "kicks",
-  "bundles",
-  "gliders",
-  "wraps",
-  "backBlings",
-  "jamTracks",
-  "uncategorized"
+// One long picture per group, in the order they appear in the album.
+const pictures = [
+  { name: "1-skins", categories: ["skins"] },
+  { name: "2-emotes-pickaxes-kicks", categories: ["emotes", "pickaxes", "kicks"] },
+  { name: "3-bundles-gliders-wraps", categories: ["bundles", "gliders", "wraps"] }
 ];
-const categoryLimit = Number(process.env.AUTO_POST_CATEGORY_LIMIT) || allCategories.length;
-const categories = allCategories.slice(0, Math.min(Math.max(categoryLimit, 1), allCategories.length));
 const isDryRun = process.env.AUTO_POST_DRY_RUN === "true";
 
 const mimeTypes = {
@@ -103,8 +95,16 @@ function startStaticServer() {
   });
 }
 
-async function makeTelegramPhoto(pngPath, category) {
-  const jpegPath = path.join(TEMP_DIR, `${category}.jpg`);
+async function assertNotBlank(pngPath, name) {
+  const { channels } = await sharp(pngPath).stats();
+
+  if (!channels.slice(0, 3).some((channel) => channel.stdev > 10)) {
+    throw new Error(`${name} came out blank, so nothing was posted.`);
+  }
+}
+
+async function makeTelegramPhoto(pngPath, name) {
+  const jpegPath = path.join(TEMP_DIR, `${name}.jpg`);
   const source = sharp(pngPath).flatten({ background: "#020617" });
   const metadata = await source.metadata();
   const width = metadata.width || 2160;
@@ -133,16 +133,16 @@ async function makeTelegramPhoto(pngPath, category) {
   }
 
   if (fs.statSync(jpegPath).size > TELEGRAM_PHOTO_LIMIT) {
-    throw new Error(`${category} image is still too large for Telegram.`);
+    throw new Error(`${name} image is still too large for Telegram.`);
   }
 
   return jpegPath;
 }
 
-async function renderCategoryPhotos(page) {
+async function renderPictures(page) {
   const output = [];
 
-  for (const category of categories) {
+  for (const { name, categories } of pictures) {
     const categoryButton = page.getByTestId("category-select");
     await categoryButton.click();
 
@@ -153,7 +153,10 @@ async function renderCategoryPhotos(page) {
       await checkboxes.nth(index).setChecked(false);
     }
 
-    await page.getByTestId(`category-check-${category}`).setChecked(true);
+    for (const category of categories) {
+      await page.getByTestId(`category-check-${category}`).setChecked(true);
+    }
+
     await categoryButton.click();
     await page.waitForTimeout(150);
 
@@ -163,8 +166,8 @@ async function renderCategoryPhotos(page) {
       continue;
     }
 
-    const pngPath = path.join(TEMP_DIR, `${category}.png`);
-    const downloadPromise = page.waitForEvent("download", { timeout: 180_000 });
+    const pngPath = path.join(TEMP_DIR, `${name}.png`);
+    const downloadPromise = page.waitForEvent("download", { timeout: 600_000 });
     await page.getByTestId("download-pngs").click();
     const download = await downloadPromise;
     await download.saveAs(pngPath);
@@ -178,8 +181,9 @@ async function renderCategoryPhotos(page) {
       { timeout: 30_000 }
     );
 
-    output.push(await makeTelegramPhoto(pngPath, category));
-    console.log(`Rendered ${category} (${itemCount} items).`);
+    await assertNotBlank(pngPath, name);
+    output.push(await makeTelegramPhoto(pngPath, name));
+    console.log(`Rendered ${name} (${itemCount} items).`);
   }
 
   return output;
@@ -195,6 +199,8 @@ async function sendTelegramAlbum(files, caption) {
 
   const form = new FormData();
   form.append("chat_id", chatId);
+  // The channel is set to silent posts, so the daily shop is silent too.
+  form.append("disable_notification", "true");
 
   if (files.length === 1) {
     const bytes = fs.readFileSync(files[0]);
@@ -241,10 +247,17 @@ async function sendTelegramAlbum(files, caption) {
 
 const configPath = path.resolve("public/auto-post-config.json");
 const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-const caption = String(config.caption || "Today's item shop {date} 🔥").replaceAll(
+const caption = String(config.caption || "Today's item shop").replaceAll(
   "{date}",
   captionDate()
 );
+
+const shopDay = JSON.parse(fs.readFileSync(path.join(OUT_DIR, "shop-data.json"), "utf8")).updatedAt.slice(0, 10);
+const currentDay = new Date().toISOString().slice(0, 10);
+
+if (shopDay !== currentDay) {
+  throw new Error(`The shop data is from ${shopDay}, not ${currentDay}, so nothing was posted.`);
+}
 
 fs.rmSync(TEMP_DIR, { force: true, recursive: true });
 fs.mkdirSync(TEMP_DIR, { recursive: true });
@@ -257,7 +270,7 @@ try {
   await page.goto(staticServer.url, { waitUntil: "networkidle" });
   await page.locator('[data-testid="shop-canvas"] article').first().waitFor({ state: "visible" });
 
-  const files = await renderCategoryPhotos(page);
+  const files = await renderPictures(page);
 
   if (files.length === 0) {
     throw new Error("No shop category images were generated.");
@@ -274,5 +287,7 @@ try {
 } finally {
   await browser.close();
   await staticServer.close();
-  fs.rmSync(TEMP_DIR, { force: true, recursive: true });
+  if (!isDryRun) {
+    fs.rmSync(TEMP_DIR, { force: true, recursive: true });
+  }
 }

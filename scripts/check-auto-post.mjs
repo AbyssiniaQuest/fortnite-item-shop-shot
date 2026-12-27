@@ -1,5 +1,7 @@
 import fs from "node:fs";
 
+const CHANNEL_PAGE = "https://t.me/s/abyssinia_quest";
+
 const config = JSON.parse(fs.readFileSync("public/auto-post-config.json", "utf8"));
 const intervalDays = Math.min(Math.max(Number(config.intervalDays) || 1, 1), 30);
 
@@ -22,10 +24,33 @@ function calendarDaysBetween(from, to) {
   return Math.floor((toTime - fromTime) / 86_400_000);
 }
 
+async function shopPostedToday() {
+  const response = await fetch(CHANNEL_PAGE, { signal: AbortSignal.timeout(30_000) });
+  const html = await response.text();
+  const messages = html.split('<div class="tgme_widget_message_wrap').slice(1);
+
+  if (!response.ok || !messages.length) {
+    throw new Error("The channel page could not be read, so nothing is posted this time.");
+  }
+
+  return messages.some((message) => {
+    const text = message
+      .match(/<div class="tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/)?.[1]
+      ?.replace(/<[^>]+>/g, "")
+      .replace(/&#0?39;|&rsquo;|\u2019/g, "'");
+    const time = message.match(/<time datetime="([^"]+)" class="time"/)?.[1];
+
+    return Boolean(text && time && /today'?s item shop/i.test(text) && dateKey(new Date(time)) === today);
+  });
+}
+
 const today = dateKey(new Date());
 const lastPostedDate = config.lastPostedAt ? dateKey(new Date(config.lastPostedAt)) : null;
 const elapsedDays = lastPostedDate ? calendarDaysBetween(lastPostedDate, today) : Number.POSITIVE_INFINITY;
-const due = Boolean(config.enabled) && elapsedDays >= intervalDays;
+const intervalReached = Boolean(config.enabled) && elapsedDays >= intervalDays;
+// The workflow runs many times a day, so the channel itself is the final check against posting twice.
+const alreadyPosted = intervalReached && (await shopPostedToday());
+const due = intervalReached && !alreadyPosted;
 
 if (process.env.GITHUB_OUTPUT) {
   fs.appendFileSync(
@@ -36,7 +61,9 @@ if (process.env.GITHUB_OUTPUT) {
 
 console.log(
   config.enabled
-    ? due
+    ? alreadyPosted
+      ? `The shop is already on the channel today (${today}).`
+      : due
       ? `Auto post is due today (${today}).`
       : `Next post is not due yet; ${elapsedDays}/${intervalDays} days elapsed.`
     : "Auto posting is disabled."

@@ -1,0 +1,46 @@
+name: Dry run shop pictures (posts nothing)
+
+on:
+  push:
+    branches:
+      - daily-shop-three-pictures
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the two settings exist
+        env:
+          HAS_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
+          HAS_CHAT: ${{ secrets.TELEGRAM_CHAT_ID != '' }}
+        run: echo "bot token saved=$HAS_TOKEN, channel saved=$HAS_CHAT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check that today's post on the channel is recognised
+        run: |
+          sed -i 's/"enabled": false/"enabled": true/' public/auto-post-config.json
+          node scripts/check-auto-post.mjs
+          git checkout public/auto-post-config.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:github
+        env:
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_BASE_PATH: "/fortnite-item-shop-shot"
+      - name: Make the pictures without posting
+        env:
+          AUTO_POST_DRY_RUN: "true"
+        run: node scripts/auto-post-telegram.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shop-pictures
+          path: .auto-post-output/*.jpg
+          include-hidden-files: true
+          retention-days: 3

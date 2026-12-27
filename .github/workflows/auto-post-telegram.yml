@@ -2,7 +2,9 @@ name: Auto-post shop to Telegram
 
 on:
   schedule:
-    - cron: "0 4 * * *"
+    # GitHub starts scheduled runs late, often by hours. Frequent starts get the
+    # post out in the morning; check-auto-post.mjs allows only one post a day.
+    - cron: "*/15 1-17 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -24,6 +26,7 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -97,4 +100,5 @@ jobs:
             exit 0
           fi
           git commit -m "Record Telegram auto-post"
+          git pull --rebase --autostash
           git push
