@@ -6,7 +6,7 @@ on:
       - daily-shop-three-pictures
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   dry-run:
@@ -38,9 +38,13 @@ jobs:
         env:
           AUTO_POST_DRY_RUN: "true"
         run: node scripts/auto-post-telegram.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shop-pictures
-          path: .auto-post-output/*.jpg
-          include-hidden-files: true
-          retention-days: 3
+      - name: Keep small copies on this test branch
+        run: |
+          mkdir -p test-pictures
+          node -e "const s=require('sharp'),f=require('fs');for(const n of f.readdirSync('.auto-post-output').filter(n=>n.endsWith('.jpg')))s('.auto-post-output/'+n).toFile('test-pictures/'+n)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f test-pictures
+          git commit -m "Test pictures"
+          git pull --rebase --autostash
+          git push
