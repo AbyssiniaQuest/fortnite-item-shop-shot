@@ -1,6 +1,6 @@
 {
-  "enabled": false,
+  "enabled": true,
   "intervalDays": 1,
-  "caption": "Today's item shop {date} 🔥",
-  "lastPostedAt": null
+  "caption": "Today's item shop",
+  "lastPostedAt": "2026-12-31T12:20:05.000Z"
 }

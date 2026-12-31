@@ -2,7 +2,9 @@ name: Auto-post shop to Telegram
 
 on:
   schedule:
-    - cron: "0 4 * * *"
+    # GitHub starts scheduled runs late, often by hours. Frequent starts get the
+    # post out in the morning; check-auto-post.mjs allows only one post a day.
+    - cron: "*/15 1-17 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -24,24 +26,23 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Check posting interval
         id: schedule
+        env:
+          BOT_TOKEN_SAVED: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
         run: node scripts/check-auto-post.mjs
 
-      - name: Check Telegram configuration
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+      - name: Check that the bot can post (posts nothing)
+        if: steps.schedule.outputs.token_saved == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
-            echo "Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in repository Actions secrets."
-            exit 1
-          fi
+          TELEGRAM_CHAT_ID: "@abyssinia_quest"
+        run: node scripts/check-telegram-bot.mjs
 
       - name: Setup Node
         if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
@@ -84,7 +85,7 @@ jobs:
         if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHAT_ID: "@abyssinia_quest"
         run: node scripts/auto-post-telegram.mjs
 
       - name: Save successful post time
@@ -97,4 +98,5 @@ jobs:
             exit 0
           fi
           git commit -m "Record Telegram auto-post"
+          git pull --rebase --autostash
           git push

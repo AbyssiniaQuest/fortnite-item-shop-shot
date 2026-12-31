@@ -38,9 +38,10 @@ Build the GitHub Pages export with `GITHUB_PAGES=true` and `NEXT_PUBLIC_BASE_PAT
 
 ## Telegram auto posting
 
-Add these repository Actions secrets before enabling automatic posting:
+Add this repository Actions secret before enabling automatic posting:
 
 - `TELEGRAM_BOT_TOKEN`: token created by BotFather.
-- `TELEGRAM_CHAT_ID`: target chat ID or channel username such as `@channelname`.
 
-The bot must be an administrator of the target channel. Auto posting runs from GitHub Actions at approximately 7:00 AM in the Africa/Nairobi timezone. The website's **Auto posting** panel creates an owner-confirmed GitHub settings issue, which is applied and closed automatically.
+The channel, `@abyssinia_quest`, is set in the workflow.
+
+The bot must be an administrator of the target channel. Each post is one silent album of three long pictures: skins; emotes, pickaxes and kicks; bundles, gliders and wraps. GitHub Actions checks every 15 minutes from 4:00 AM in the Africa/Nairobi timezone and posts once a day, usually in the morning, because GitHub starts scheduled runs late. Nothing is posted when "Today's item shop" is already on the channel that day. The website's **Auto posting** panel creates an owner-confirmed GitHub settings issue, which is applied and closed automatically.
