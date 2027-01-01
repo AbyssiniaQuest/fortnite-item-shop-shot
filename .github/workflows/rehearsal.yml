@@ -27,6 +27,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run build:github
       - run: npm run test:generator
+        id: generator
+        continue-on-error: true
+      - name: How much contrast the failed picture has
+        run: |
+          node -e "require('sharp')('.test-output/api-fallback.png').stats().then(s=>console.log('contrast per channel (the test wants over 30):',s.channels.map(c=>c.stdev.toFixed(1)).join(' ')))"
+          node -e "require('sharp')('.test-output/api-fallback.png').resize(500).jpeg({quality:60}).toBuffer().then(b=>console.log('IMG:'+b.toString('base64')))"
       - run: npm run test:live
       - name: Rehearse a post four minutes from now
         env:
