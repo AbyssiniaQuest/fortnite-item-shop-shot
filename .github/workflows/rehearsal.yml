@@ -1,0 +1,47 @@
+name: Rehearse the daily post (fake Telegram, posts nothing)
+on:
+  push:
+    branches: [rehearse-item-shop-post]
+permissions:
+  contents: write
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GITHUB_PAGES: "true"
+      NEXT_PUBLIC_BASE_PATH: "/fortnite-item-shop-shot"
+      TELEGRAM_CHAT_ID: "-1005923337124"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is the token saved
+        env:
+          HAS_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
+        run: echo "bot token saved=$HAS_TOKEN"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run test:auto-post
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:github
+      - run: npm run test:generator
+      - run: npm run test:live
+      - name: Rehearse a post four minutes from now
+        env:
+          TELEGRAM_BOT_TOKEN: fake
+          NODE_OPTIONS: --import ./.github/rehearsal/fake-telegram.mjs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          at=$(TZ=Africa/Addis_Ababa date -d '+4 minutes' +%H:%M)
+          sed -i "s/\"postAt\": \"[0-9:]*\"/\"postAt\": \"$at\"/" public/auto-post-config.json
+          git commit -qm "Rehearsal time" public/auto-post-config.json && git push -q
+          node scripts/check-telegram-bot.mjs
+          WAIT_FOR_POST_TIME=true node scripts/check-auto-post.mjs
+          node scripts/auto-post-telegram.mjs
+          echo "--- a second run the same day ---"
+          node scripts/check-auto-post.mjs
+          cat public/auto-post-config.json
+          git log --oneline -4
