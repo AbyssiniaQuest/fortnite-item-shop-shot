@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "postAt": "16:00",
   "intervalDays": 1,
   "caption": "Today's item shop",
   "lastPostedAt": "2026-12-31T12:20:05.000Z"

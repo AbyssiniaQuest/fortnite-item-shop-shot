@@ -42,6 +42,17 @@ Add this repository Actions secret before enabling automatic posting:
 
 - `TELEGRAM_BOT_TOKEN`: token created by BotFather.
 
-The channel, `@abyssinia_quest`, is set in the workflow.
+The post goes to the private **Item Shop** channel, set by its numeric id in the workflow. The scripts refuse to post on the main channel. The bot must be an administrator of Item Shop with "Post messages", and needs no other right.
 
-The bot must be an administrator of the target channel. Each post is one silent album of three long pictures: skins; emotes, pickaxes and kicks; bundles, gliders and wraps. GitHub Actions checks every 15 minutes from 4:00 AM in the Africa/Nairobi timezone and posts once a day, usually in the morning, because GitHub starts scheduled runs late. Nothing is posted when "Today's item shop" is already on the channel that day. The website's **Auto posting** panel creates an owner-confirmed GitHub settings issue, which is applied and closed automatically.
+Each post is one silent album of three long pictures: skins; emotes, pickaxes and kicks; bundles, gliders and wraps. It goes out at the time in `"postAt"` in `public/auto-post-config.json`, on the Addis Ababa clock. Change that one line to move it.
+
+GitHub starts scheduled runs hours late, so runs start well before the time and wait inside the job. If all of them come late, a backup run posts within four hours after the time. The day is recorded before the post is sent, so a day is never posted twice.
+
+To try it by hand, run **Auto-post shop to Telegram** in the Actions tab:
+
+- `check` (the default) says whether the token is saved and whether the bot may post. It posts nothing.
+- `dry-run` also makes the three pictures, and keeps them with the run. It posts nothing.
+- `post-on-time` does what a scheduled run does.
+- `post-now` posts at once, even if today's shop is already out.
+
+The website's **Auto posting** panel creates an owner-confirmed GitHub settings issue, which is applied and closed automatically.

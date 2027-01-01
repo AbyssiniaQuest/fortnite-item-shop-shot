@@ -21,11 +21,13 @@ if (!caption || caption.length > 800) {
   throw new Error("Caption must contain between 1 and 800 characters.");
 }
 
+// Keep what the panel does not show: the time of the post and the day that was last posted.
+const current = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : {};
 const config = {
+  ...current,
   enabled: enabledMatch[1] === "true",
   intervalDays,
-  caption,
-  lastPostedAt: null
+  caption
 };
 
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);

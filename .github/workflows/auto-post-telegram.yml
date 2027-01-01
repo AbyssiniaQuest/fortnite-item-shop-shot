@@ -2,101 +2,130 @@ name: Auto-post shop to Telegram
 
 on:
   schedule:
-    # GitHub starts scheduled runs late, often by hours. Frequent starts get the
-    # post out in the morning; check-auto-post.mjs allows only one post a day.
-    - cron: "*/15 1-17 * * *"
+    # The time of the post is "postAt" in public/auto-post-config.json (16:00 in Addis Ababa, 13:00 UTC).
+    # GitHub starts scheduled runs 4 to 11 hours late, so several start well before. The first one that
+    # comes within the last hours waits inside the job until the time; the others then find the day done.
+    - cron: "7 20,22 * * *"
+    - cron: "7 0,2,4,6,8,10 * * *"
+    - cron: "37 7,9,11 * * *"
+    # Backup for a day when all of those came too late or failed.
+    - cron: "7 13,15 * * *"
   workflow_dispatch:
     inputs:
-      force:
-        description: Post now even if the interval is not due
+      action:
+        description: What to do. Only the two "post" choices can post.
         required: true
         type: choice
-        default: "false"
+        default: check
         options:
-          - "false"
-          - "true"
+          - check
+          - dry-run
+          - post-on-time
+          - post-now
 
 permissions:
   contents: write
 
 concurrency:
-  group: telegram-auto-post
+  # A check or a dry run does not have to queue behind a run that waits for the time.
+  group: telegram-auto-post-${{ (inputs.action == 'check' || inputs.action == 'dry-run') && 'look' || 'post' }}
   cancel-in-progress: false
+
+env:
+  # The private "Item Shop" channel. The scripts refuse the main channel.
+  TELEGRAM_CHAT_ID: "-1005923337124"
+  ACTION: ${{ inputs.action || 'post-on-time' }}
 
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 360
+    env:
+      BOT_TOKEN_SAVED: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check posting interval
-        id: schedule
-        env:
-          BOT_TOKEN_SAVED: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
-        run: node scripts/check-auto-post.mjs
-
       - name: Check that the bot can post (posts nothing)
-        if: steps.schedule.outputs.token_saved == 'true'
+        if: env.BOT_TOKEN_SAVED == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: "@abyssinia_quest"
         run: node scripts/check-telegram-bot.mjs
 
+      - name: Check today's post and wait for its time
+        id: schedule
+        env:
+          WAIT_FOR_POST_TIME: ${{ env.ACTION == 'post-on-time' }}
+        run: node scripts/check-auto-post.mjs
+
+      - name: Decide
+        id: go
+        env:
+          DUE: ${{ steps.schedule.outputs.due }}
+          TOKEN_SAVED: ${{ steps.schedule.outputs.token_saved }}
+        run: |
+          go=false
+          case "$ACTION" in
+            dry-run) go=true ;;
+            post-on-time) go="$DUE" ;;
+            post-now) go="$TOKEN_SAVED" ;;
+          esac
+          echo "Action: $ACTION. Make the pictures: $go."
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Get what changed during the wait
+        if: steps.go.outputs.go == 'true'
+        run: git pull --ff-only
+
       - name: Setup Node
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+        if: steps.go.outputs.go == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+        if: steps.go.outputs.go == 'true'
         run: npm ci
 
       - name: Install screenshot browser
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+        if: steps.go.outputs.go == 'true'
         run: npx playwright install --with-deps chromium
 
-      - name: Daily shop cache key
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-        id: shop-day
-
       - name: Reuse daily shop and artwork
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+        if: steps.go.outputs.go == 'true'
         uses: actions/cache@v4
         with:
           path: |
             .shop-cache
             public/shop-assets
-          key: shop-art-v1-${{ steps.shop-day.outputs.day }}
+          key: shop-art-v1-${{ steps.go.outputs.day }}
           restore-keys: shop-art-v1-
 
       - name: Build today's shop
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+        if: steps.go.outputs.go == 'true'
         env:
           GITHUB_PAGES: "true"
           NEXT_PUBLIC_BASE_PATH: "/fortnite-item-shop-shot"
         run: npm run build:github
 
-      - name: Generate and post category images
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+      - name: Make the pictures, and post them at the time
+        if: steps.go.outputs.go == 'true'
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: "@abyssinia_quest"
-        run: node scripts/auto-post-telegram.mjs
-
-      - name: Save successful post time
-        if: steps.schedule.outputs.due == 'true' || inputs.force == 'true'
+          AUTO_POST_DRY_RUN: ${{ env.ACTION == 'dry-run' }}
+          AUTO_POST_NOW: ${{ env.ACTION == 'post-now' }}
+          TELEGRAM_BOT_TOKEN: ${{ env.ACTION != 'dry-run' && secrets.TELEGRAM_BOT_TOKEN || '' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/auto-post-config.json public/shop-data.json
-          if git diff --cached --quiet; then
-            exit 0
-          fi
-          git commit -m "Record Telegram auto-post"
-          git pull --rebase --autostash
-          git push
+          node scripts/auto-post-telegram.mjs
+
+      - name: Keep the dry run's pictures
+        if: steps.go.outputs.go == 'true' && env.ACTION == 'dry-run'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shop-pictures
+          path: .auto-post-output/*.jpg
+          include-hidden-files: true
+          retention-days: 3

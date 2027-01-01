@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
 import sharp from "sharp";
+import { claimDay, releaseDay } from "./auto-post-claim.mjs";
+import { assertDailyShopChannel, postTime } from "./auto-post-plan.mjs";
 
 const BASE_PATH = "/fortnite-item-shop-shot";
 const OUT_DIR = path.resolve("out");
@@ -16,6 +19,14 @@ const pictures = [
   { name: "3-bundles-gliders-wraps", categories: ["bundles", "gliders", "wraps"] }
 ];
 const isDryRun = process.env.AUTO_POST_DRY_RUN === "true";
+const isPostNow = process.env.AUTO_POST_NOW === "true";
+
+// Telegram answered with a clear no (4xx). A server error or a lost connection leaves it open.
+class TelegramRefusal extends Error {}
+
+function telegramError(response, message) {
+  return new (response.status >= 400 && response.status < 500 ? TelegramRefusal : Error)(message);
+}
 
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
@@ -199,7 +210,7 @@ async function sendTelegramAlbum(files, caption) {
 
   const form = new FormData();
   form.append("chat_id", chatId);
-  // The channel is set to silent posts, so the daily shop is silent too.
+  // The owner's own posts are silent, so the daily shop is silent too.
   form.append("disable_notification", "true");
 
   if (files.length === 1) {
@@ -214,7 +225,7 @@ async function sendTelegramAlbum(files, caption) {
     const result = await response.json();
 
     if (!response.ok || !result.ok) {
-      throw new Error(`Telegram rejected the photo: ${result.description || response.statusText}`);
+      throw telegramError(response, `Telegram rejected the photo: ${result.description || response.statusText}`);
     }
 
     return;
@@ -241,16 +252,46 @@ async function sendTelegramAlbum(files, caption) {
   const result = await response.json();
 
   if (!response.ok || !result.ok) {
-    throw new Error(`Telegram rejected the album: ${result.description || response.statusText}`);
+    throw telegramError(response, `Telegram rejected the album: ${result.description || response.statusText}`);
   }
 }
 
-const configPath = path.resolve("public/auto-post-config.json");
-const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-const caption = String(config.caption || "Today's item shop").replaceAll(
-  "{date}",
-  captionDate()
-);
+async function postToday(files) {
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  assertDailyShopChannel(chatId);
+
+  const target = postTime(JSON.parse(fs.readFileSync("public/auto-post-config.json", "utf8")), new Date());
+  const waitUntil = (time) => sleep(Math.max(0, time - Date.now()));
+
+  if (!isPostNow) {
+    await waitUntil(target.getTime() - 30_000);
+  }
+
+  const claim = claimDay({ evenIfPosted: isPostNow });
+
+  if (!claim) {
+    return;
+  }
+
+  if (!isPostNow) {
+    await waitUntil(target.getTime());
+  }
+
+  const caption = String(claim.caption || "Today's item shop").replaceAll("{date}", captionDate());
+
+  try {
+    await sendTelegramAlbum(files, caption);
+  } catch (error) {
+    // On a lost connection the post may be out, so the day stays recorded. Only a clear no frees it.
+    if (error instanceof TelegramRefusal) {
+      releaseDay(claim.previous);
+    }
+
+    throw error;
+  }
+
+  console.log(`Posted ${files.length} shop images to Telegram at ${new Date().toISOString()}.`);
+}
 
 const shopDay = JSON.parse(fs.readFileSync(path.join(OUT_DIR, "shop-data.json"), "utf8")).updatedAt.slice(0, 10);
 const currentDay = new Date().toISOString().slice(0, 10);
@@ -279,10 +320,7 @@ try {
   if (isDryRun) {
     console.log(`Dry run generated ${files.length} Telegram-ready shop images.`);
   } else {
-    await sendTelegramAlbum(files, caption);
-    config.lastPostedAt = new Date().toISOString();
-    fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
-    console.log(`Posted ${files.length} shop images to Telegram.`);
+    await postToday(files);
   }
 } finally {
   await browser.close();
